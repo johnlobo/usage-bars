@@ -9,6 +9,9 @@ const warned = atom({ plugin: 'usage-bars', key: 'warned' } as const, [])
 const CELLS = 8
 const WARN_AT = 90
 const BRIGHT_GREEN = '#2ee66b'
+const YELLOW = '#f5b70a'
+const RED = '#e5484d'
+const TRACK = 'rgba(138, 138, 138, 0.3)'
 
 const LABELS: Record<string, string> = {
   five_hour: '5h',
@@ -24,8 +27,8 @@ function bar(percent: number): string {
 }
 
 function colorFor(percent: number): Color {
-  if (percent >= 85) return 'error'
-  if (percent >= 60) return 'warning'
+  if (percent >= 85) return RED
+  if (percent >= 60) return YELLOW
 
   return BRIGHT_GREEN
 }
@@ -65,6 +68,44 @@ async function contextPercentOf($: EngineInterface, fallback: number | undefined
   return fallback ?? null
 }
 
+type PlanWindow = { label?: string; percentUsed?: number; resetsAt?: string }
+
+/** The app's own name for a plan window, as the usage card shows it, mapped to the API's kind. */
+function kindOfLabel(label: string): string | null {
+  const l = label.toLowerCase()
+  if (l.includes('5-hour') || l.includes('5 hour')) return 'five_hour'
+  if (l.includes('weekly') && l.includes('all models')) return 'seven_day'
+
+  return null
+}
+
+/**
+ * The plan's limits as the desktop app reads them, for the moment before the
+ * session's first response reports its own (rateLimits is empty until then).
+ * Empty off the desktop app, or where plan limits do not apply.
+ */
+async function planWindows($: EngineInterface): Promise<UsageWindow[]> {
+  try {
+    const result = await $.mcp.call('ccd_session_mgmt', 'get_usage', {})
+    if (result.isError) return []
+    const block = result.content.find(c => c.type === 'text')
+    const text = block && 'text' in block ? String(block.text) : ''
+    const parsed = JSON.parse(text) as { plan?: { status?: string; windows?: PlanWindow[] } }
+    if (parsed.plan?.status !== 'ok') return []
+    const windows: UsageWindow[] = []
+    for (const w of parsed.plan.windows ?? []) {
+      const kind = w.label ? kindOfLabel(w.label) : null
+      if (kind && typeof w.percentUsed === 'number') {
+        windows.push({ kind, percentUsed: w.percentUsed, resetsAt: w.resetsAt })
+      }
+    }
+
+    return windows
+  } catch {
+    return []
+  }
+}
+
 async function warnPast90($: EngineInterface, windows: UsageWindow[]): Promise<void> {
   const done = await read($, warned)
   const fresh = windows.filter(w => w.percentUsed >= WARN_AT && !done.includes(`${w.kind}@${w.resetsAt ?? ''}`))
@@ -80,7 +121,9 @@ export const register: Register = on => {
     const result = await next(e)
     const usage = await $.session.usage()
     const contextPercent = await contextPercentOf($, usage.context.percent)
-    await update($, snapshot, () => ({ ...toSnapshot(usage), contextPercent }))
+    const base = toSnapshot(usage)
+    const windows = base.windows.length > 0 ? base.windows : await planWindows($)
+    await update($, snapshot, () => ({ ...base, windows, contextPercent }))
 
     return result
   })
@@ -90,7 +133,10 @@ export const register: Register = on => {
     const contextPercent = e.changed.includes('context') || previous === null
       ? await contextPercentOf($, e.context.percent)
       : previous.contextPercent
-    const snap = { ...toSnapshot(e), contextPercent }
+    const fresh = toSnapshot(e)
+    // Keep the windows read from the app at start until a response reports its own.
+    const windows = fresh.windows.length > 0 ? fresh.windows : (previous?.windows ?? [])
+    const snap = { ...fresh, windows, contextPercent }
     await update($, snapshot, () => snap)
     await warnPast90($, snap.windows)
 
@@ -135,7 +181,7 @@ export const register: Register = on => {
               </Text>
             ) : (
               <Box width={CELLS} height={1} flexDirection="column" justifyContent="center">
-                <Box width="100%" height="30%" backgroundColor="subtle" overflow="hidden">
+                <Box width="100%" height="30%" backgroundColor={TRACK} overflow="hidden">
                   <Box
                     width={`${Math.max(0, Math.min(100, r.percent))}%`}
                     height="100%"
