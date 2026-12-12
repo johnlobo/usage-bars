@@ -8,6 +8,8 @@ const warned = atom({ plugin: 'usage-bars', key: 'warned' } as const, [])
 
 const CELLS = 8
 const WARN_AT = 90
+const RETRY_MS = 5_000
+const MAX_RETRIES = 24
 const BRIGHT_GREEN = '#2ee66b'
 const YELLOW = '#ffd60a'
 const RED = '#ff3b30'
@@ -125,6 +127,26 @@ export const register: Register = on => {
     const windows = base.windows.length > 0 ? base.windows : await planWindows($)
     await update($, snapshot, () => ({ ...base, windows, contextPercent }))
 
+    // The app's tools may not be connected yet when the session starts: try again
+    // every few seconds, for up to two minutes, until the plan windows arrive.
+    if (windows.length === 0) {
+      let tries = 0
+      const timer = $.clock.every(RETRY_MS, () => {
+        tries += 1
+        void (async () => {
+          const current = await read($, snapshot)
+          if (current && current.windows.length > 0) return timer.cancel()
+          const found = await planWindows($)
+          if (found.length > 0) {
+            await update($, snapshot, snap => (snap && snap.windows.length > 0 ? snap : { ...(snap ?? base), windows: found }))
+            timer.cancel()
+          } else if (tries >= MAX_RETRIES) {
+            timer.cancel()
+          }
+        })()
+      })
+    }
+
     return result
   })
 
@@ -135,7 +157,8 @@ export const register: Register = on => {
       : previous.contextPercent
     const fresh = toSnapshot(e)
     // Keep the windows read from the app at start until a response reports its own.
-    const windows = fresh.windows.length > 0 ? fresh.windows : (previous?.windows ?? [])
+    let windows = fresh.windows.length > 0 ? fresh.windows : (previous?.windows ?? [])
+    if (windows.length === 0) windows = await planWindows($)
     const snap = { ...fresh, windows, contextPercent }
     await update($, snapshot, () => snap)
     await warnPast90($, snap.windows)
