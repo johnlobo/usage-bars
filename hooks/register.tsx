@@ -9,8 +9,8 @@ const warned = atom({ plugin: 'usage-bars', key: 'warned' } as const, [])
 const CELLS = 8
 const WARN_AT = 90
 const BRIGHT_GREEN = '#2ee66b'
-const YELLOW = '#f5b70a'
-const RED = '#e5484d'
+const YELLOW = '#ffd60a'
+const RED = '#ff3b30'
 const TRACK = 'rgba(138, 138, 138, 0.3)'
 
 const LABELS: Record<string, string> = {
