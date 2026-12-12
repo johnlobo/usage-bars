@@ -118,6 +118,19 @@ async function warnPast90($: EngineInterface, windows: UsageWindow[]): Promise<v
   await update($, warned, list => [...list, ...fresh.map(w => `${w.kind}@${w.resetsAt ?? ''}`)].slice(-20))
 }
 
+/** Re-read everything now: the app's plan windows first, then this session's own figures. */
+async function refreshNow($: EngineInterface): Promise<void> {
+  const usage = await $.session.usage()
+  const contextPercent = await contextPercentOf($, usage.context.percent)
+  const base = toSnapshot(usage)
+  const fromApp = await planWindows($)
+  const windows = fromApp.length > 0 ? fromApp : base.windows
+  const snap = { ...base, windows, contextPercent }
+  await update($, snapshot, () => snap)
+  await warnPast90($, snap.windows)
+  $.ui.toast('Uso actualizado')
+}
+
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
     const result = await next(e)
@@ -180,7 +193,7 @@ export const register: Register = on => {
     }
     if (rows.length === 0) return next(e)
 
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Text, Button } = $.ui.resolve(e)
     const isTerminal = e.surface === 'terminal'
 
     return (
@@ -228,6 +241,11 @@ export const register: Register = on => {
             ${snap.costUsd.toFixed(2)}
           </Text>
         ) : null}
+        <Button key="refresh" plain label="Actualizar uso" onPress={() => void refreshNow($)}>
+          <Text dimColor size="caption">
+            ⟳
+          </Text>
+        </Button>
       </Box>
     )
   })
