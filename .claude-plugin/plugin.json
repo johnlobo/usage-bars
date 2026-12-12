@@ -1,0 +1,6 @@
+{
+  "name": "usage-bars",
+  "version": "0.1.0",
+  "description": "Barras de consumo (ventana 5h, semanal, contexto) encima del prompt",
+  "types": "./types/index.d.ts"
+}
